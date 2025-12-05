@@ -46,8 +46,18 @@ macro TODO [msg] {
     mov rdi, .data
     call puts
     sys_exit 1
-    .data: db COLOR_RED, "TODO: " ,COLOR_RESET, msg, 0xA, 0x0
+    .data: db COLOR_YELLOW, "TODO: " ,COLOR_RESET, msg, 0xA, 0x0
 }
+
+macro error [msg] {
+    common
+    local .data
+    mov rdi, .data
+    call puts
+    sys_exit 1
+    .data: db COLOR_RED, "ERROR: " ,COLOR_RESET, msg, 0xA, 0x0
+}
+
 
 macro sys_exit code {
     mov rax, SYS_exit
@@ -94,20 +104,30 @@ puts:
 ; @returns nothing
 ; @clobbers []
 printf:
-    push r12
-    push r13
-    push r14
-    push r15
+    push r12 ; buffer offset
+    push r13 ; arg index
+    push r14 ; decimal printing
+    push r15 ; fmt string pointer
     push rbp; set up stack frame
     mov rbp, rsp
 
     ; reserve space for buffer
     sub rsp, MAX_PRINTF_BUFFER_SIZE; allocate buffer on stack
 
+    ; check overflow after pushing to buffer
+    macro push_buffer value, label {
+        mov byte [r12], value
+        inc r12
+        cmp r12, rbp; check if buffer full
+        jnz label
+        push label; push the label
+        jmp .print_buffer
+    }
+
     ; walk fmt string to identify format specifiers
     ; for each specifier, retrieve corresponding argument from stack
     ; and format it into the buffer
-    xor r12, r12 ; buffer offset
+    mov r12, rsp ; buffer offset
     xor r13, r13 ; arg index
     mov r15, rdi; use r15 to hold original format string pointer
     .begin_fmt:
@@ -118,10 +138,8 @@ printf:
         je .handle_fmt
         ; regular character, copy to buffer
         .write_char:
-        mov [rsp + r12], al
-        inc r12
         inc r15
-        jmp .begin_fmt
+        push_buffer al, .begin_fmt
     .handle_fmt:
         inc r15
         mov al, [r15]
@@ -133,59 +151,86 @@ printf:
         cmp al, 'd'
         je .fmt_decimal
         cmp al, '%'
-        jne .begin_fmt ; unsupported specifier, skip
+        jne .fmt_invalid ; unsupported specifier, skip
         ; literal '%'
         dec r15; unconsume format specifier
         jmp .write_char
+    .fmt_invalid:
+        ; TODO: better error message
+        error "Unsupported format specifier in printf"
     .fmt_char:
         call .fetch_arg; arg in rax
-        mov [rsp + r12], al
-        inc r12
-        jmp .begin_fmt
+        push_buffer al, .begin_fmt
     .fmt_string:
         call .fetch_arg; ptr in rax
         ; rax => sub-string pointer
         ; rsp => buffer base
         ; r12 => buffer offset
         .fmt_string_loop:
-            mov si, [rax]; rsi can be clobbered as we have at least consumed one arg
-            cmp si, 0
+            mov sil, [rax]; rsi can be clobbered as we have at least consumed one arg
+            cmp sil, 0
             je .begin_fmt
-            mov [rsp + r12], si
-            inc r12
             inc rax
-            jmp .fmt_string_loop
+            push_buffer sil, .fmt_string_loop
         jmp .begin_fmt
     .fmt_decimal:
         call .fetch_arg; value in rax
-
         test rax, rax; check if zero
         jnz .fmt_decimal_nonzero
-        mov byte [rsp + r12], '0'
-        inc r12
-        jmp .begin_fmt
+        push_buffer '0', .begin_fmt
         .fmt_decimal_nonzero:
-            TODO "'%d' not implemented"
             mov r14, rdx; save rdx
-            xor rdx, rdx
             mov rdi, 10
+            xor rsi, rsi; rsi safe to clobber (arg already consumed)
+            .fmt_decimal_loop:
+                xor rdx, rdx
+                div rdi; rax = rax / 10, rdx = rax % 10
+                add rdx, '0'; convert to ASCII
+                ; store digit in reverse order
+                dec rsp
+                mov byte [rsp], dl; store digit (in reverse order)
+                inc rsi; count digits
+                test rax, rax
+                jnz .fmt_decimal_loop
 
-
-            div rdi; rax = rax / 10, rdx = rax % 10
-            add rdx, '0'; convert to ASCII
-            ; store digit in reverse order
-
-
-
-            mov rdx, r14 ; restore rdx
+        mov rdx, r14 ; restore rdx
+        .fmt_decimal_write_loop:
+            mov al, [rsp]
+            mov byte [r12], al
+            inc r12
+            inc rsp
+            dec rsi
+            jz .fmt_decimal_done_loop
+            cmp r12, rbp; check if buffer full
+            jnz .fmt_decimal_write_loop
+            push .fmt_decimal_write_loop; push the label
+            jmp .print_buffer
+        .fmt_decimal_done_loop:
+        sub rsp, rsi ; restore rsp
         jmp .begin_fmt
+    .print_buffer:
+    push rdi
+    push rsi
+    push rdx
+    add rsp, 8*4   ; adjust for saved ret address
+
+    sub r12, rsp ; calculate length
+    mov rdi, STDOUT
+    mov rsi, rsp ; buffer
+    mov rdx, r12 ; length
+    mov rax, SYS_write
+    syscall
+    mov r12, rsp ; reset buffer pointer
+
+    sub rsp, 8*4   ; adjust for saved ret address
+    pop rdx
+    pop rsi
+    pop rdi
+
+    ret
     .done_fmt:
         ; write buffer to stdout
-        mov rdi, STDOUT
-        mov rsi, rsp ; buffer
-        mov rdx, r12 ; length
-        mov rax, SYS_write
-        syscall
+        call .print_buffer
         ; restore regs
         add rsp, MAX_PRINTF_BUFFER_SIZE; free buffer
         pop rbp
@@ -227,18 +272,42 @@ printf:
     mov rax, r9
     ret
     .jstack:
-    TODO "stack arguments not implemented"
+    ; rbp + 6 * 8 => program stack (prolog pushs + return address)
+    ; 5 arg ==> rbp + 6*8 + (r13 - 5)*8 = rbp + 8*(r13 + 1)
+    mov rax, [rbp + 8 * (r13 + 1)]
+    inc r13
+    ret
 ; end of arguments selector
 
 start:
-    mov rdi, msg
-    mov rsi, mark
-    mov dx, '!'
+
+
+    push mark          ; 8th argument on stack
+    push uwu           ; 7th argument on stack
+    mov r9, doe        ; 6th argument in r9
+    mov r8, john       ; 5th argument in r8
+    mov rcx, 69        ; 4th argument in rcx
+    mov rdx, 420       ; 3rd argument in rdx
+    mov rsi, mark      ; 2nd argument in rsi
+    mov rdi, msg       ; 1st argument in rdi
     call printf
+
+    mov r8, smiley       ; 5th argument in r8
+    mov rcx, 1234567890  ; 4th argument in rcx
+    mov rdx, 69          ; 3rd argument in rdx
+    mov rsi, 420         ; 2nd argument in rsi
+    mov rdi, long_msg    ; 1st argument in rdi
+    call printf          ; call printf
 
     sys_exit 0
 
 segment readable
 
-msg cstr "Oh hi %s %c", 0xA
+msg cstr "Oh hi %s %d (%d) [%s %s %s %s]", 0xA
 mark cstr "Mark"
+john cstr "John"
+doe cstr "Doe"
+uwu cstr "uwu"
+smiley cstr ":)"
+
+long_msg cstr "I am a very very long message to demonstrate the printf implementation working correctly without any issues. This message contains multiple sentences, various punctuation marks, and aims to test the robustness of the printf function. Let's include some numbers as well: %d, %d, and %d. Finally, we will end this long message with a smiley face! %s", 0xA
