@@ -120,6 +120,7 @@ printf:
         inc r12
         cmp r12, rbp; check if buffer full
         jnz label
+        mov r14, rsp ; save rsp
         push label; push the label
         jmp .print_buffer
     }
@@ -203,32 +204,32 @@ printf:
             jz .fmt_decimal_done_loop
             cmp r12, rbp; check if buffer full
             jnz .fmt_decimal_write_loop
-            push .fmt_decimal_write_loop; push the label
+            mov r14, rsp ; save rsp
+            add r14, rsi ; adjust saved rsp to point to remaining digits
+            push .fmt_decimal_write_loop
             jmp .print_buffer
         .fmt_decimal_done_loop:
-        sub rsp, rsi ; restore rsp
         jmp .begin_fmt
     .print_buffer:
     push rdi
     push rsi
     push rdx
-    add rsp, 8*4   ; adjust for saved ret address
 
-    sub r12, rsp ; calculate length
+    sub r12, r14 ; calculate length
     mov rdi, STDOUT
-    mov rsi, rsp ; buffer
+    mov rsi, r14 ; buffer
     mov rdx, r12 ; length
     mov rax, SYS_write
     syscall
-    mov r12, rsp ; reset buffer pointer
+    mov r12, r14 ; reset buffer pointer
 
-    sub rsp, 8*4   ; adjust for saved ret address
     pop rdx
     pop rsi
     pop rdi
-
     ret
+
     .done_fmt:
+        mov r14, rsp ; save buffer pointer
         ; write buffer to stdout
         call .print_buffer
         ; restore regs
