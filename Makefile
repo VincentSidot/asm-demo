@@ -4,7 +4,7 @@ BUILD_DIR := build
 APP_NAME := app
 LIB_NAME := lib.o
 
-all: $(BUILD_DIR)/app
+all: $(BUILD_DIR)/$(APP_NAME) $(BUILD_DIR)/$(LIB_NAME)
 
 clean:
 	rm -rf $(BUILD_DIR)
@@ -23,4 +23,10 @@ dbg: $(BUILD_DIR)/$(APP_NAME)
 run: $(BUILD_DIR)/$(APP_NAME)
 	$(BUILD_DIR)/$(APP_NAME)
 
-.PHONY: all clean dbg
+.PHONY: all clean dbg test
+
+# Test target
+test: $(BUILD_DIR)/$(LIB_NAME)
+	cd tests && $(MAKE) run
+
+.PHONY: test dbg run

@@ -146,6 +146,16 @@ printf:
         je .fmt_string
         cmp al, 'd'
         je .fmt_decimal
+        cmp al, 'b'
+        je .fmt_binary
+        cmp al, 'p'
+        je .fmt_ptr
+        cmp al, 'x'
+        je .fmt_lower_hex
+        cmp al, 'X'
+        je .fmt_upper_hex
+        cmp al, 'o'
+        je .fmt_octal
         cmp al, '%'
         jne .fmt_invalid ; unsupported specifier, skip
         ; literal '%'
@@ -169,19 +179,49 @@ printf:
             inc rax
             push_buffer sil, .fmt_string_loop
         jmp .begin_fmt
+    .fmt_binary:
+        mov rdi, 2
+        jmp .fmt_number
+    .fmt_octal:
+        mov rdi, 8
+        jmp .fmt_number
     .fmt_decimal:
+        mov rdi, 10
+        jmp .fmt_number
+    .fmt_ptr:
+    .fmt_lower_hex:
+        mov rdi, 16
+        xor r14, r14
+        jmp .fmt_number
+    .fmt_upper_hex:
+        mov rdi, 16
+        mov r14, 1
+        jmp .fmt_number
+    .fmt_number:
         call .fetch_arg; value in rax
         test rax, rax; check if zero
         jnz .fmt_decimal_nonzero
         push_buffer '0', .begin_fmt
         .fmt_decimal_nonzero:
-            mov r14, rdx; save rdx
-            mov rdi, 10
+            ; mov r14, rdx; save rdx
+            push rdx; save r14
             xor rsi, rsi; rsi safe to clobber (arg already consumed)
             .fmt_decimal_loop:
                 xor rdx, rdx
-                div rdi; rax = rax / 10, rdx = rax % 10
-                add rdx, '0'; convert to ASCII
+                div rdi; rax = rax / rdi, rdx = rax % rdi
+                cmp dl, 9
+                jg .alpha_convert
+                add dl, '0'; convert to ASCII
+                jmp .done_ascii_conversion
+                .alpha_convert:
+                test r14, r14
+                jz .lower_hex
+                add dl, 'A' - 10; convert to ASCII
+                jmp .done_ascii_conversion
+                .lower_hex:
+                add dl, 'a' - 10; convert to ASCII
+                jmp .done_ascii_conversion
+                .done_ascii_conversion:
                 ; store digit in reverse order
                 dec rsp
                 mov byte [rsp], dl; store digit (in reverse order)
@@ -189,7 +229,7 @@ printf:
                 test rax, rax
                 jnz .fmt_decimal_loop
 
-        mov rdx, r14 ; restore rdx
+        ; mov rdx, r14 ; restore rdx
         .fmt_decimal_write_loop:
             mov al, [rsp]
             mov byte [r12], al
@@ -204,6 +244,7 @@ printf:
             push .fmt_decimal_write_loop
             jmp .print_buffer
         .fmt_decimal_done_loop:
+        pop rdx; restore r14
         jmp .begin_fmt
     .print_buffer:
     push rdi
